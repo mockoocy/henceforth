@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from whence.admission import Admission
     from whence.config import ArmConfig, Config
     from whence.esa_adb import Sample, Scaler
-    from whence.model import Model
+    from whence.model import Model, OnlineModel
     from whence.stream import Stream
     from whence.thresholding import Thresholder
 
@@ -142,11 +142,11 @@ def device_name(device: str) -> str:
     return torch.cuda.get_device_name(device) if device.startswith("cuda") else device
 
 
-def build_model(config: Config) -> Model:
+def build_model(config: Config) -> Model | OnlineModel:
     return config.model.build(config.data.columns, config.device)
 
 
-def initial_training(config: Config, seed: int) -> tuple[Model, Scaler]:
+def initial_training(config: Config, seed: int) -> tuple[Model | OnlineModel, Scaler]:
     """Fits the scaler on the rows before `until`, then trains on them."""
     cols = config.data.columns
     training = config.training
@@ -172,6 +172,9 @@ def initial_training(config: Config, seed: int) -> tuple[Model, Scaler]:
         Window(i, sample.data, sample.labels)
         for i, sample in enumerate(tqdm(samples, desc="initial training", unit="step"))
     ]
+    if config.model.online:  # nothing held out: it goes on from the last row
+        model.fit(torch.stack([w.data for w in windows]))
+        return model, scaler
     train, validation = split(windows, training.val_fraction)
     train_data = torch.stack([w.data for w in train])
     fit = EarlyStopping(

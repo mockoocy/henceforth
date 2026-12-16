@@ -1,0 +1,28 @@
+# MMPAD on channels 41-46 with a long history: as 6ch-mmpad, but each window looks for
+# its neighbours in the 7M rows (6.7 years) before it. Needs about 24 GB of VRAM.
+# limit = 3000                 # timesteps streamed per part, for development runs
+device = "cuda"
+score_batch_size = 128         # at 512 the similarity matrix alone is 14 GB
+
+[data]                         # relative paths are relative to --data-root
+path = "ESA_Mission1.parquet"
+labels_csv = "ESA-Mission1/labels.csv"
+channels = { kind = "paper" }
+
+[model]
+kind = "mmpad"
+window_size = 97               # 48.5 min; MMPAD's rule: channel_41's period
+history = 7_000_000            # rows; full only near the end of the dev period
+n_dim = 0.7                    # the 5th most distant of the 6 channels counts
+n_neighbors = 15               # both as in MMPAD's TSB-AD submission
+
+[training]                     # the history the stream starts with
+# first label of any kind in any channel; the stream starts here
+until = 2000-02-10T01:31:30
+
+[evaluation]
+dev_until = 2007-01-01T00:00:00  # where ESA-ADB's Mission 1 test set starts
+baselines = ["rolling"]        # the only arm: streamed to the end, nothing selected
+
+[arms.rolling]                 # the model follows the stream by itself
+strategy = { kind = "frozen" }

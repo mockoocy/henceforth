@@ -1,0 +1,29 @@
+# MMPAD on all 58 target channels: each window is scored by its distance to its 15th
+# nearest neighbour among the windows of the 4 weeks before it, each row by the mean
+# over the windows covering it.
+# limit = 3000                 # timesteps streamed per part, for development runs
+device = "cuda"
+
+[data]                         # relative paths are relative to --data-root
+path = "ESA_Mission1.parquet"
+labels_csv = "ESA-Mission1/labels.csv"
+# telecommands are inputs, which MMPAD does not use
+channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telecommands = false }
+
+[model]
+kind = "mmpad"
+window_size = 64               # 32 min; MMPAD's rule: at least 64, and it gives that
+history = 80_640               # rows, 4 weeks; untuned
+n_dim = 0.7                    # the 41st most distant of the 58 channels counts
+n_neighbors = 15               # both as in MMPAD's TSB-AD submission
+
+[training]                     # the history the stream starts with
+# first label of any kind in any channel; the stream starts here
+until = 2000-02-10T01:31:30
+
+[evaluation]
+dev_until = 2007-01-01T00:00:00  # where ESA-ADB's Mission 1 test set starts
+baselines = ["rolling"]        # the only arm: streamed to the end, nothing selected
+
+[arms.rolling]                 # the model follows the stream by itself
+strategy = { kind = "frozen" }

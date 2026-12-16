@@ -43,3 +43,23 @@ class Model(Protocol):
     def load(self, path: Path) -> None:
         """Restores what `save` wrote into a model built the same way."""
         ...
+
+
+class OnlineModel(Protocol):
+    """A model that follows the stream by itself, so no strategy trains it: it runs
+    as a frozen arm.
+    """
+
+    def fit(self, windows: torch.Tensor) -> None:
+        """Starts from `windows`: every initial one, the last just before the stream."""
+        ...
+
+    def predict(self, windows: torch.Tensor) -> torch.Tensor:
+        """Scores as `Model.predict` does, then takes the windows in: each must come
+        once, in order.
+        """
+        ...
+
+    def save(self, path: Path) -> None: ...
+
+    def load(self, path: Path) -> None: ...

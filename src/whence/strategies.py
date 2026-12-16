@@ -8,7 +8,7 @@ from whence.window_reservoir import WindowReservoir
 if TYPE_CHECKING:
     from whence.cycle import EarlyStopping
     from whence.events import Window
-    from whence.model import Model
+    from whence.model import Model, OnlineModel
 
 
 class Strategy(Protocol):
@@ -28,9 +28,11 @@ class Strategy(Protocol):
 
 
 class Frozen:
-    """Never learns: the lower bound every other arm has to beat."""
+    """Never learns: the lower bound every other arm has to beat, or, around an
+    online model, the arm that lets it follow the stream by itself.
+    """
 
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model | OnlineModel) -> None:
         self._model = model
 
     def predict(self, windows: torch.Tensor) -> torch.Tensor:

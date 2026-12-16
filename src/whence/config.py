@@ -2,6 +2,7 @@
 
 import copy
 import itertools
+import math
 import tomllib
 from functools import cached_property
 from pathlib import Path
@@ -27,7 +28,7 @@ from whence.aggregator import Method
 from whence.cycle import EarlyStopping
 from whence.esa_adb import ColumnSet, Scaler
 from whence.forecaster import LstmForecaster
-from whence.matrix_profile import MatrixProfile
+from whence.mmpad import Mmpad
 from whence.strategies import Frozen, Replay, Strategy, ValidationGate
 from whence.thresholding import Rolling, Thresholder
 from whence.zscore import ZScore
@@ -35,7 +36,7 @@ from whence.zscore import ZScore
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from whence.model import Model
+    from whence.model import Model, OnlineModel
 
 
 class _Strict(BaseModel):
@@ -127,6 +128,7 @@ class LstmForecasterConfig(_Strict):
     # windows per forward pass when computing the validation loss
     eval_batch_size: PositiveInt = 1024
     aggregation: Method = "first"
+    online: ClassVar[bool] = False  # whether it builds an OnlineModel
 
     @property
     def sample_len(self) -> int:
@@ -164,31 +166,57 @@ class ZScoreConfig(_Strict):
     n_scored: ClassVar[int] = 1
     aggregation: ClassVar[Method] = "first"
 
+    @property
+    def online(self) -> bool:
+        return self.alpha is not None
+
     def build(self, cols: ColumnSet, device: str) -> Model:  # runs on the CPU
         return ZScore(n_targets=len(cols.channels), alpha=self.alpha)
 
 
-class MatrixProfileConfig(_Strict):
-    kind: Literal["matrix_profile"]
-    window_size: int = Field(ge=3)  # stumpy's m, which it requires to be >= 3
-    normalize: bool = True  # z-normalized distances; False: on the values
-    n_scored: ClassVar[int] = 1
-    aggregation: ClassVar[Method] = "first"
+class MmpadConfig(_Strict):
+    """The defaults are those of MMPAD's multivariate submission to TSB-AD (hp=0)."""
+
+    kind: Literal["mmpad"]
+    window_size: int = Field(ge=2)  # below 2 there is no exclusion zone
+    history: PositiveInt  # rows back from a window within which its neighbours start
+    # windows are as far apart as their ceil(n_dim * channels)-th most distant channel
+    n_dim: float = Field(0.7, gt=0, le=1)
+    n_neighbors: PositiveInt = 15
+    # a row's score is the mean over the windows covering it, which reach up to
+    # window_size - 1 rows past it
+    aggregation: ClassVar[Method] = "mean"
+    online: ClassVar[bool] = True
 
     @property
     def sample_len(self) -> int:
         return self.window_size
 
-    def build(self, cols: ColumnSet, device: str) -> Model:
-        return MatrixProfile(
-            n_targets=len(cols.channels),
-            normalize=self.normalize,
+    @property
+    def n_scored(self) -> int:
+        return self.window_size
+
+    @model_validator(mode="after")
+    def _history_past_the_exclusion_zone(self) -> Self:
+        if self.history <= self.window_size // 2:
+            msg = "history must exceed window_size // 2, or no neighbour is left"
+            raise ValueError(msg)
+        return self
+
+    def build(self, cols: ColumnSet, device: str) -> OnlineModel:
+        n_targets = len(cols.channels)
+        return Mmpad(
+            n_targets=n_targets,
+            window_size=self.window_size,
+            history=self.history,
+            dim=math.ceil(self.n_dim * n_targets),
+            n_neighbors=self.n_neighbors,
             device=device,
         )
 
 
 ModelConfig = Annotated[
-    LstmForecasterConfig | ZScoreConfig | MatrixProfileConfig,
+    LstmForecasterConfig | ZScoreConfig | MmpadConfig,
     Field(discriminator="kind"),
 ]
 
@@ -198,6 +226,7 @@ class TrainingConfig(_Strict):
     # The initial model should train on a contiguous, label-free interval, so
     # `until` is meant to be the first labelled row; nothing checks it.
     until: NaiveDatetime
+    # online models have no use for the rest: they start from every initial row
     val_fraction: Fraction = 0.2
     max_epochs: PositiveInt = 1000
     patience: PositiveInt = 20
@@ -292,7 +321,7 @@ class EarlyStoppingConfig(_Strict):
 class FrozenConfig(_Strict):
     kind: Literal["frozen"]
 
-    def build(self, model: Model) -> Strategy:
+    def build(self, model: Model | OnlineModel) -> Strategy:
         return Frozen(model)
 
 
@@ -428,6 +457,23 @@ class Config(_Strict):
             names = [name for b in baselines for name in expanded.get(b, [b])]
             data["evaluation"] = evaluation | {"baselines": names}
         return data
+
+    @model_validator(mode="after")
+    def _online_models_run_frozen(self) -> Self:
+        # a learning arm scores some windows twice (see run_arm), and an online model
+        # would take them in twice
+        learning = [
+            name
+            for name, arm in self.arms.items()
+            if arm.admission is not None or not isinstance(arm.strategy, FrozenConfig)
+        ]
+        if self.model.online and learning:
+            msg = (
+                f"{self.model.kind} follows the stream by itself: its arms must be "
+                f"frozen, without admission, unlike {', '.join(learning)}"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _evaluation_fits(self) -> Self:
