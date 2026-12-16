@@ -1,6 +1,5 @@
-# MMPAD on all 58 target channels: each window is scored by its distance to its 15th
-# nearest neighbour among the windows of the 4 weeks before it, each row by the mean
-# over the windows covering it.
+# MMPAD on all 58 target channels, as mmpad, but each window looks for its neighbours
+# in the 1M rows (11 months) before it, and n_dim is 0.5. Needs about 18 GB of VRAM.
 # limit = 3000                 # timesteps streamed per part, for development runs
 device = "cuda"
 
@@ -13,9 +12,9 @@ channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telec
 [model]
 kind = "mmpad"
 window_size = 64               # 32 min; MMPAD's rule: at least 64, and it gives that
-history = 80_640               # rows, 4 weeks; untuned
-n_dim = 0.7                    # the 41st most distant of the 58 channels counts
-n_neighbors = 15               # both as in MMPAD's TSB-AD submission
+history = 1_000_000            # rows; full 12% into the dev period
+n_dim = 0.5                    # the 29th most distant of the 58 channels counts
+n_neighbors = 15               # both as in MMPAD's second TSB-AD setting (hp=1)
 
 [training]                     # the history the stream starts with
 # first label of any kind in any channel; the stream starts here

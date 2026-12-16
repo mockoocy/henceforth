@@ -3,7 +3,7 @@ detection, after its source: https://github.com/mcyeh/mmpad_tsb (Apache-2.0).
 """
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import torch
 
@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 EPS = 1e-6  # the least standard deviation of a window, as theirs
 CHUNK = 512  # windows scored at once
 BLOCK = 2**25  # channel x window x neighbour correlations in memory at once
+SAMPLE = 16  # every how many windows the bound on the k-th neighbour comes from
 
 
 class Mmpad:
@@ -37,6 +38,7 @@ class Mmpad:
         window_size: int,
         history: int,
         dim: int,
+        flat_mode: Literal["eps", "invalid"] = "eps",
         n_neighbors: int,
         device: str,
     ) -> None:
@@ -44,6 +46,9 @@ class Mmpad:
         self._window_size = window_size
         self._history = history
         self._dim = dim
+        # What a constant window's values become. Zeros correlate 0 with everything;
+        # NaN stays NaN, which ranks last and which no bound counts.
+        self._flat = 0.0 if flat_mode == "eps" else torch.nan
         self._n_neighbors = n_neighbors
         self._exclude = window_size // 2
         self._device = device
@@ -76,9 +81,8 @@ class Mmpad:
         if self._ring is None:
             # room for a chunk more, so that adding one drops nothing it needs
             size = self._history + CHUNK
-            self._ring = past.new_zeros(self._n_targets, size, self._window_size)
-            # before any window's history, so never a neighbour
-            self._starts = torch.full((size,), -size, device=self._device)
+            self._ring = past.new_empty(self._n_targets, size, self._window_size)
+            self._starts = torch.empty(size, dtype=torch.int64, device=self._device)
             self._next = 0
             for chunk in past.split(CHUNK, dim=1):
                 self._add(chunk)
@@ -92,14 +96,14 @@ class Mmpad:
         """Puts the next windows, (n_targets, at most CHUNK, m), in the ring, over the
         oldest. Returns them normalized, and the rows they start at.
 
-        Each is centred and scaled so that dot products are correlations. A constant
-        one becomes zeros: it correlates 0 with every other, constant ones included
-        (their flat_mode "eps").
+        Each is centred and scaled so that dot products are correlations, but for the
+        constant ones (see `_flat`).
         """
         assert self._ring is not None
         assert self._starts is not None
-        constant = windows.amax(-1, keepdim=True) == windows.amin(-1, keepdim=True)
-        unit = (windows - windows.mean(-1, keepdim=True)).masked_fill_(constant, 0)
+        flat = windows.amax(-1, keepdim=True) == windows.amin(-1, keepdim=True)
+        unit = windows - windows.mean(-1, keepdim=True)
+        unit.masked_fill_(flat, self._flat)
         std = unit.square().mean(-1, keepdim=True).sqrt().clamp_min(EPS)
         unit = (unit / (std * math.sqrt(self._window_size))).contiguous()
 
@@ -115,41 +119,98 @@ class Mmpad:
         """
         assert self._ring is not None
         assert self._starts is not None
+        # the part filled so far: a long history takes most of the stream to fill
+        ring, past = self._ring[:, : self._next], self._starts[: self._next]
+        # Ranking the channels is the slow part, so only the pairs that can matter are
+        # ranked. The k-th neighbour among every SAMPLE-th window is seldom nearer than
+        # the k-th of all, so it bounds it ...
+        bound, found = self._kth(
+            self._similarity(unit, starts, ring[:, ::SAMPLE], past[::SAMPLE]),
+            past[::SAMPLE],
+        )
+        bound.masked_fill_(~found, -torch.inf)
+        similarity = self._similarity(unit, starts, ring, past, bound)
+        kth, found = self._kth(similarity, past)
+        # ... and where k are found within the bound, no pair left out is among them.
+        redo = ~found & bound.isfinite()
+        if redo.any():
+            similarity = self._similarity(unit[:, redo], starts[redo], ring, past)
+            kth[redo] = self._kth(similarity, past)[0]
+        # no neighbour at all, for want of channels that are not constant: 0, as theirs
+        kth.masked_fill_(kth == -torch.inf, 1)
+        return (1 - kth).clamp_min(0)  # rounding may exceed a correlation of 1
+
+    def _similarity(
+        self,
+        unit: torch.Tensor,
+        starts: torch.Tensor,
+        ring: torch.Tensor,
+        past: torch.Tensor,
+        bound: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """(windows, neighbours): each pair's `dim`-th lowest correlation over the
+        channels; -inf outside the history, and, given a `bound` per window, below it.
+        """
+        n_channels, n_windows = unit.shape[:2]
+        similarity = unit.new_full((n_windows, len(past)), -torch.inf)
+        start = starts[:, None]
         # Split by neighbour, not by window: a product with few rows is many times
         # slower per correlation.
-        size = max(1, BLOCK // unit.shape[:2].numel())
-        similarity = torch.cat(
-            [self._rank(unit @ ring.mT) for ring in self._ring.split(size, dim=1)],
-            dim=1,
-        )
-        start = starts[:, None]
-        similarity.masked_fill_(self._starts >= start - self._exclude, -torch.inf)
-        similarity.masked_fill_(self._starts < start - self._history, -torch.inf)
+        size = max(1, BLOCK // (n_channels * n_windows))
+        for first in range(0, len(past), size):
+            part = slice(first, first + size)
+            correlations = unit @ ring[:, part].mT
+            near = past[part] < start - self._exclude
+            near &= past[part] >= start - self._history
+            if bound is None:
+                ranked = self._rank(correlations)
+                similarity[:, part] = ranked.masked_fill_(~near, -torch.inf)
+                continue
+            # the dim-th lowest reaches the bound if fewer than dim are below it
+            below = (correlations < bound[:, None]).sum(0, dtype=torch.int16)
+            near &= below < self._dim
+            window, other = near.nonzero(as_tuple=True)
+            if len(window):
+                ranked = self._rank(correlations[:, window, other])
+                similarity[window, first + other] = ranked
+        return similarity
+
+    def _kth(
+        self,
+        similarity: torch.Tensor,
+        past: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Per window, its similarity to its n_neighbors-th neighbour, or to the last
+        there is, and whether there were as many.
+        """
         # each neighbour rules out at most 2 * exclude windows, itself included
-        n = min(2 * self._exclude * self._n_neighbors, similarity.shape[1])
+        n = min(2 * self._exclude * self._n_neighbors, len(past))
         left, index = similarity.topk(n)
-        at = self._starts[index]
+        at = past[index]
         kth = left[:, :1]
         for _ in range(self._n_neighbors):
             nearest, i = left.max(dim=1, keepdim=True)
-            # with fewer than n_neighbors of them, the last one found
-            kth = torch.where(nearest.isfinite(), nearest, kth)
+            found = nearest.isfinite()
+            kth = torch.where(found, nearest, kth)
             apart = at - at.gather(1, i)
             near = (apart >= -self._exclude) & (apart < self._exclude)
             left.masked_fill_(near, -torch.inf)
-        return (1 - kth[:, 0]).clamp_min(0)  # rounding may exceed a correlation of 1
+        return kth[:, 0], found[:, 0]
 
     def _rank(self, correlations: torch.Tensor) -> torch.Tensor:
         """The `dim`-th lowest over the channels, per pair: they are ranked before the
-        neighbours are chosen. Overwrites its input.
+        neighbours are chosen. -inf, no neighbour, if fewer have a correlation (NaN
+        ranks highest). Overwrites its input.
         """
         higher = len(correlations) - self._dim
         if higher > 3:  # noqa: PLR2004 - where kthvalue overtakes dropping the highest
-            return correlations.kthvalue(self._dim, dim=0).values
-        for _ in range(higher):
-            highest = correlations.argmax(0, keepdim=True)
-            correlations.scatter_(0, highest, -torch.inf)
-        return correlations.amax(0)
+            ranked = correlations.kthvalue(self._dim, dim=0).values
+        else:
+            for _ in range(higher):
+                highest = correlations.argmax(0, keepdim=True)
+                correlations.scatter_(0, highest, -torch.inf)
+            ranked = correlations.amax(0)
+        return ranked.nan_to_num_(nan=-torch.inf)
 
     def save(self, path: Path) -> None:
         torch.save(self._past, path)  # the ring follows from it

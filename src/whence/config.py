@@ -182,6 +182,9 @@ class MmpadConfig(_Strict):
     history: PositiveInt  # rows back from a window within which its neighbours start
     # windows are as far apart as their ceil(n_dim * channels)-th most distant channel
     n_dim: float = Field(0.7, gt=0, le=1)
+    # A channel constant in either window of a pair: "eps" correlates it 0, a distance
+    # of 1; "invalid" leaves it out of that pair's ranking.
+    flat_mode: Literal["eps", "invalid"] = "eps"
     n_neighbors: PositiveInt = 15
     # a row's score is the mean over the windows covering it, which reach up to
     # window_size - 1 rows past it
@@ -210,6 +213,7 @@ class MmpadConfig(_Strict):
             window_size=self.window_size,
             history=self.history,
             dim=math.ceil(self.n_dim * n_targets),
+            flat_mode=self.flat_mode,
             n_neighbors=self.n_neighbors,
             device=device,
         )
