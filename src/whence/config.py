@@ -28,7 +28,7 @@ from whence.aggregator import Method
 from whence.cycle import EarlyStopping
 from whence.esa_adb import ColumnSet, Scaler
 from whence.forecaster import LstmForecaster
-from whence.mmpad import Mmpad
+from whence.mmpad import DEFAULT_BLOCK, DEFAULT_CHUNK, DEFAULT_SAMPLE, Mmpad
 from whence.strategies import Frozen, Replay, Strategy, ValidationGate
 from whence.thresholding import Rolling, Thresholder
 from whence.zscore import ZScore
@@ -186,6 +186,13 @@ class MmpadConfig(_Strict):
     # of 1; "invalid" leaves it out of that pair's ranking.
     flat_mode: Literal["eps", "invalid"] = "eps"
     n_neighbors: PositiveInt = 15
+    # Speed and memory only: the scores stay the same, up to rounding.
+    # windows scored at once; no more than score_batch_size come at once
+    chunk: PositiveInt = DEFAULT_CHUNK
+    # channel x window x neighbour correlations in memory at once (4 bytes each)
+    block: PositiveInt = DEFAULT_BLOCK
+    # every how many windows the bound on the k-th neighbour comes from
+    sample: PositiveInt = DEFAULT_SAMPLE
     # a row's score is the mean over the windows covering it, which reach up to
     # window_size - 1 rows past it
     aggregation: ClassVar[Method] = "mean"
@@ -216,6 +223,9 @@ class MmpadConfig(_Strict):
             flat_mode=self.flat_mode,
             n_neighbors=self.n_neighbors,
             device=device,
+            chunk=self.chunk,
+            block=self.block,
+            sample=self.sample,
         )
 
 

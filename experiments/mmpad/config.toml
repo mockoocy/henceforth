@@ -1,7 +1,9 @@
 # MMPAD on all 58 target channels, as mmpad, but each window looks for its neighbours
-# in the 1M rows (11 months) before it, and n_dim is 0.5. Needs about 18 GB of VRAM.
+# in the 1M rows (11 months) before it, and n_dim is 0.5. Needs about 18 GB of VRAM
+# with the default chunk and block, roughly 30 GB with those below (an estimate).
 # limit = 3000                 # timesteps streamed per part, for development runs
 device = "cuda"
+score_batch_size = 1024        # so that chunks of 1024 come
 
 [data]                         # relative paths are relative to --data-root
 path = "ESA_Mission1.parquet"
@@ -13,8 +15,10 @@ channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telec
 kind = "mmpad"
 window_size = 64               # 32 min; MMPAD's rule: at least 64, and it gives that
 history = 1_000_000            # rows; full 12% into the dev period
-n_dim = 0.5                    # the 29th most distant of the 58 channels counts
+n_dim = 0.3                    # the 18th (?) most distant of the 58 channels counts
 n_neighbors = 15               # both as in MMPAD's second TSB-AD setting (hp=1)
+chunk = 1024
+block = 268_435_456            # 2**28 correlations: 1 GB, 8x fewer host syncs than 2**25
 
 [training]                     # the history the stream starts with
 # first label of any kind in any channel; the stream starts here

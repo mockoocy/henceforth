@@ -11,9 +11,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 EPS = 1e-6  # the least standard deviation of a window, as theirs
-CHUNK = 512  # windows scored at once
-BLOCK = 2**25  # channel x window x neighbour correlations in memory at once
-SAMPLE = 16  # every how many windows the bound on the k-th neighbour comes from
+# of MmpadConfig's chunk, block and sample
+DEFAULT_CHUNK = 512
+DEFAULT_BLOCK = 2**25
+DEFAULT_SAMPLE = 16
 
 
 class Mmpad:
@@ -41,7 +42,13 @@ class Mmpad:
         flat_mode: Literal["eps", "invalid"] = "eps",
         n_neighbors: int,
         device: str,
+        chunk: int = DEFAULT_CHUNK,
+        block: int = DEFAULT_BLOCK,
+        sample: int = DEFAULT_SAMPLE,
     ) -> None:
+        self._chunk = chunk
+        self._block = block
+        self._sample = sample
         self._n_targets = n_targets
         self._window_size = window_size
         self._history = history
@@ -80,20 +87,21 @@ class Mmpad:
         past, new = every.split([len(self._past), len(windows)], dim=1)
         if self._ring is None:
             # room for a chunk more, so that adding one drops nothing it needs
-            size = self._history + CHUNK
+            size = self._history + self._chunk
             self._ring = past.new_empty(self._n_targets, size, self._window_size)
             self._starts = torch.empty(size, dtype=torch.int64, device=self._device)
             self._next = 0
-            for chunk in past.split(CHUNK, dim=1):
+            for chunk in past.split(self._chunk, dim=1):
                 self._add(chunk)
-        scores = [self._distances(*self._add(c)) for c in new.split(CHUNK, dim=1)]
+        chunks = new.split(self._chunk, dim=1)
+        scores = [self._distances(*self._add(c)) for c in chunks]
         self._past = rows[: every.shape[1]][-self._history :]
         shape = (-1, self._window_size, self._n_targets)
         # moved before it is expanded: one number per window
         return torch.cat(scores).cpu()[:, None, None].expand(shape)
 
     def _add(self, windows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Puts the next windows, (n_targets, at most CHUNK, m), in the ring, over the
+        """Puts the next windows, (n_targets, at most a chunk, m), in the ring, over the
         oldest. Returns them normalized, and the rows they start at.
 
         Each is centred and scaled so that dot products are correlations, but for the
@@ -122,11 +130,12 @@ class Mmpad:
         # the part filled so far: a long history takes most of the stream to fill
         ring, past = self._ring[:, : self._next], self._starts[: self._next]
         # Ranking the channels is the slow part, so only the pairs that can matter are
-        # ranked. The k-th neighbour among every SAMPLE-th window is seldom nearer than
-        # the k-th of all, so it bounds it ...
+        # ranked. The k-th neighbour among every `sample`-th window is seldom nearer
+        # than the k-th of all, so it bounds it ...
+        every = slice(None, None, self._sample)
         bound, found = self._kth(
-            self._similarity(unit, starts, ring[:, ::SAMPLE], past[::SAMPLE]),
-            past[::SAMPLE],
+            self._similarity(unit, starts, ring[:, every], past[every]),
+            past[every],
         )
         bound.masked_fill_(~found, -torch.inf)
         similarity = self._similarity(unit, starts, ring, past, bound)
@@ -156,7 +165,7 @@ class Mmpad:
         start = starts[:, None]
         # Split by neighbour, not by window: a product with few rows is many times
         # slower per correlation.
-        size = max(1, BLOCK // (n_channels * n_windows))
+        size = max(1, self._block // (n_channels * n_windows))
         for first in range(0, len(past), size):
             part = slice(first, first + size)
             correlations = unit @ ring[:, part].mT
