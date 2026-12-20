@@ -12,7 +12,7 @@ channels = { kind = "paper" }
 [model]
 kind = "mmpad"
 window_size = 97               # 48.5 min; MMPAD's rule: channel_41's period
-history = 1_000_000            # rows; full 12% into the dev period
+history = 100_000            # rows; full 12% into the dev period
 n_dim = 0.5                    # the 3rd most distant of the 6 channels counts
 n_neighbors = 15               # both as in MMPAD's second TSB-AD setting (hp=1)
 

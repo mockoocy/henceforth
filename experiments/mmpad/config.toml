@@ -14,7 +14,7 @@ channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telec
 [model]
 kind = "mmpad"
 window_size = 64               # 32 min; MMPAD's rule: at least 64, and it gives that
-history = 1_000_000            # rows; full 12% into the dev period
+history = 100_000            # rows; full 12% into the dev period
 n_dim = 0.3                    # the 18th (?) most distant of the 58 channels counts
 n_neighbors = 15               # both as in MMPAD's second TSB-AD setting (hp=1)
 chunk = 1024
