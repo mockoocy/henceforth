@@ -92,15 +92,8 @@ def _plot(args: argparse.Namespace) -> None:
     arms = find_arms(args.paths)
     if not arms:
         sys.exit("no full arm with a detection.npz found (older runs have none)")
-    failed = []
     for arm in arms:
-        try:
-            print(f"wrote {plot_arm(arm, args.data_root)}", flush=True)
-        except ValueError as e:  # the others can still be plotted
-            print(f"{arm}: {e}", file=sys.stderr)
-            failed.append(arm)
-    if failed:
-        sys.exit(f"failed: {' '.join(map(str, failed))}")
+        print(f"wrote {plot_arm(arm, args.data_root)}", flush=True)
 
 
 def _run(args: argparse.Namespace) -> None:

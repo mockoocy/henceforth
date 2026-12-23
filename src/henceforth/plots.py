@@ -1,6 +1,4 @@
-"""`henceforth plot`: <arm>/plots.html, one interactive page of an arm's saved outputs: the
-whole stream, and below it the annotated event or false alarm picked, with its channels.
-"""
+"""`henceforth plot`: <arm>/plots.html, an interactive page of an arm's outputs."""
 
 import base64
 import gzip
@@ -9,7 +7,7 @@ import json
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import altair as alt
 import numpy as np
@@ -18,8 +16,11 @@ from sklearn.metrics import average_precision_score
 
 from henceforth.config import DataConfig
 from henceforth.esa_adb import Annotations, read_annotations, row_at
-from henceforth.experiment import event_wise
+from henceforth.experiment import _union, event_wise
 from henceforth.thresholding import Detection
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 TEMPLATE = Path(__file__).with_name("plots.html")
 
@@ -28,10 +29,6 @@ WIDTH = 1100
 BINS = 2000
 MIN_MARGIN = 240
 FALSE_ALARMS = 50  # shown, those furthest above the threshold
-ALARM_CHANNELS = 5  # shown per false alarm
-LINE = "#257de0"
-INK = "#191919"
-MUTED = "#666666"
 
 X = alt.X("time:T", title=None, scale=alt.Scale(type="utc", nice=False))
 CATEGORIES = alt.Scale(
@@ -50,18 +47,24 @@ HOVER = alt.selection_point(
 
 
 class Stream(NamedTuple):
-    """One arm's outputs; rows count from the first scored one, times are epoch ms."""
+    """One arm's outputs; rows count from the first scored one."""
 
     name: str
     scores: np.ndarray
     detection: Detection
-    refits: pl.DataFrame  # time, learned
-    annotations: pl.DataFrame  # start, end (rows), time, to, event, category, channel
-    alarms: pl.DataFrame  # runs of detected rows: start, end (rows), time, to
+    annotations: pl.DataFrame
+    # intervals of rows: start, end, and what they are
+    bands: list[dict]  # each category's annotations, joined over channels
+    alarms: list[dict]  # runs of detected rows
+    refits: list[dict]
     path: Path
     channels: tuple[str, ...]
     origin: int  # file row of the first scored row
     start_ms: int
+
+    def ms[T: (float, np.ndarray)](self, rows: T) -> T:
+        """Rows to epoch milliseconds."""
+        return self.start_ms + rows * STEP_MS
 
 
 def find_arms(paths: list[Path]) -> list[Path]:
@@ -83,9 +86,6 @@ def plot_arm(arm_dir: Path, data_root: Path | None = None) -> Path:
     stream = _load(arm_dir, data_root)
     fields = {
         "NAME": html.escape(stream.name),
-        "VEGA": alt.VEGA_VERSION,
-        "VEGALITE": alt.VEGALITE_VERSION,
-        "VEGAEMBED": alt.VEGAEMBED_VERSION,
         "CHART": _pack(_chart(stream.channels).to_dict()),
         "OVERVIEW": _view(stream, range(len(stream.scores)), (), ""),
         "EVENTS": json.dumps(_events(stream)),
@@ -107,22 +107,17 @@ def _events(stream: Stream) -> list[dict]:
         "category",
         maintain_order=True,
     ):
-        first, last = found["start"].min(), found["end"].max()
-        rows = _around(stream, first, last)
+        first, last = int(found["start"].min()), int(found["end"].max())
         marked = set(found["channel"])
         channels = tuple(c for c in stream.channels if c in marked)
-        scored = _score(stream, rows, event)
+        scored = _score(stream, _around(stream, first, last), event)
         label = (
-            f"{_day(found['time'].min())} · {event} · {category} · {len(channels)} ch"
+            f"{event} · {category} · {len(channels)} ch"
             f" · AUC-PR {scored['auc_pr']:.2f} (chance {scored['chance']:.2f})"
             f" · F0.5 {scored['f05']:.2f}"
         )
-        inside = range(int(first), int(last) + 1)
-        view = _view(stream, rows, channels, _peak(stream, inside))
-        events.append(
-            {"event": event, "category": category, "label": label, "view": view}
-            | scored,
-        )
+        entry = _entry(stream, first, last, channels, label)
+        events.append({"event": event, "category": category} | scored | entry)
     return events
 
 
@@ -153,60 +148,63 @@ def _score(stream: Stream, rows: range, event: str) -> dict[str, float]:
 
 def _false_alarms(stream: Stream) -> list[dict]:
     """The detections that touch no annotation, the furthest above the threshold
-    first.
+    first, with the channels that were above it.
     """
-    found = stream.annotations
-    alarms = []
-    for start, end, time, _ in stream.alarms.iter_rows():
-        if not ((found["start"] <= end + 1) & (found["end"] >= start)).any():
-            ratio = stream.detection.ratio[start : end + 1].max()
-            alarms.append((ratio, start, end, time))
-    alarms.sort(reverse=True)
+    _, ratio, channel = stream.detection
+    alarms = [
+        (ratio[a["start"] : a["end"] + 1].max(), a["start"], a["end"])
+        for a in stream.alarms
+        if not any(
+            b["start"] <= a["end"] + 1 and b["end"] >= a["start"] for b in stream.bands
+        )
+    ]
     entries = []
-    for ratio, start, end, time in alarms[:FALSE_ALARMS]:
-        above = stream.detection.ratio[start : end + 1] > 1
-        counts = np.bincount(stream.detection.channel[start : end + 1][above])
-        top = np.argsort(-counts, kind="stable")[:ALARM_CHANNELS]
-        channels = tuple(stream.channels[c] for c in sorted(top) if counts[c])
-        label = f"{_day(time)} · {end - start + 1} rows · error / threshold {ratio:.1f}"
-        peak = _peak(stream, range(start, end + 1))
-        view = _view(stream, _around(stream, start, end), channels, peak)
-        entries.append({"label": label, "view": view})
+    for highest, start, end in sorted(alarms, reverse=True)[:FALSE_ALARMS]:
+        rows = slice(start, end + 1)
+        above = np.unique(channel[rows][ratio[rows] > 1])
+        channels = tuple(stream.channels[c] for c in above)
+        label = f"{end - start + 1} rows · error / threshold {highest:.1f}"
+        entries.append(_entry(stream, start, end, channels, label))
     return entries
 
 
-def _around(stream: Stream, first: float, last: float) -> range:
-    margin = max(MIN_MARGIN, (last - first) / 2)
-    return range(
-        max(0, int(first - margin)),
-        min(len(stream.scores), int(last + margin) + 1),
-    )
+def _entry(
+    stream: Stream,
+    first: int,
+    last: int,
+    channels: tuple[str, ...],
+    label: str,
+) -> dict[str, str]:
+    _, ratio, channel = stream.detection
+    at = first + int(ratio[first : last + 1].argmax())
+    top = stream.channels[channel[at]]
+    note = f"Largest error / threshold: {ratio[at]:.2f}, {top}. "
+    day = datetime.fromtimestamp(stream.ms(first) / 1000, UTC).date()
+    view = _view(stream, _around(stream, first, last), channels, note)
+    return {"label": f"{day} · {label}", "view": view}
 
 
-def _day(ms: float) -> str:
-    return f"{datetime.fromtimestamp(ms / 1000, UTC):%Y-%m-%d}"
-
-
-def _peak(stream: Stream, rows: range) -> str:
-    at = rows.start + int(stream.detection.ratio[rows.start : rows.stop].argmax())
-    channel = stream.channels[stream.detection.channel[at]]
-    return f"Largest error / threshold: {stream.detection.ratio[at]:.2f}, {channel}. "
+def _around(stream: Stream, first: int, last: int) -> range:
+    margin = max(MIN_MARGIN, (last - first) // 2)
+    return range(max(0, first - margin), min(len(stream.scores), last + margin + 1))
 
 
 def _view(stream: Stream, rows: range, channels: tuple[str, ...], note: str) -> str:
     """What `_chart` needs to show `rows`: its panels (without channels, the
     annotations by channel) and datasets.
     """
-    first, last = (stream.start_ms + r * STEP_MS for r in (rows[0], rows[-1]))
 
-    def cut(intervals: pl.DataFrame) -> pl.DataFrame:
-        return (
-            intervals.filter(pl.col("to") >= first, pl.col("time") <= last)
-            .with_columns(pl.col("time", "to").clip(first, last))
-            .drop("start", "end")
-        )
+    def cut(intervals: Iterable[dict]) -> list[dict]:
+        return [
+            i
+            | {
+                "time": stream.ms(max(i["start"], rows[0])),
+                "to": stream.ms(min(i["end"], rows[-1])),
+            }
+            for i in intervals
+            if i["end"] >= rows[0] and i["start"] <= rows[-1]
+        ]
 
-    annotations = cut(stream.annotations)
     points, per_bin = _points(stream, rows, channels)
     drawn = "every row" if per_bin == 1 else f"min and max of every {per_bin} rows"
     return _pack(
@@ -217,12 +215,10 @@ def _view(stream: Stream, rows: range, channels: tuple[str, ...], note: str) -> 
             if channels
             else [0, 1, 2],
             "points": points.to_dict(as_series=False),  # by column: far smaller
-            "intervals": annotations.to_dicts(),
-            "merged": _merged(annotations).to_dicts(),
-            "alarms": cut(stream.alarms).to_dicts(),
-            "refits": stream.refits.filter(
-                pl.col("time").is_between(first, last),
-            ).to_dicts(),
+            "annotations": cut(stream.annotations.iter_rows(named=True)),
+            "bands": cut(stream.bands),
+            "alarms": cut(stream.alarms),
+            "refits": cut(stream.refits),
         },
     )
 
@@ -247,36 +243,38 @@ def _load(arm_dir: Path, data_root: Path | None) -> Stream:
     timestamp = pl.col("timestamp").slice(origin, 1).dt.epoch("ms")
     start_ms = pl.scan_parquet(path).select(timestamp).collect().item()
     scores = np.load(arm_dir / "scores.npy")
-    refits = [
-        {
-            "time": start_ms + refit["step"] * STEP_MS,
-            "learned": "kept" if refit["kept"] else "rejected",
-        }
-        for refit in json.loads((arm_dir / "refits.json").read_text())
-    ]
+    refits = json.loads((arm_dir / "refits.json").read_text())
     annotations = read_annotations(data.labels_csv, path, channels, origin)
+    annotations = (
+        pl.DataFrame(annotations._asdict())
+        .filter(pl.col("end") >= 0, pl.col("start") < len(scores))
+        # to the scored rows; past the file's ends they are infinite
+        .with_columns(pl.col("start", "end").clip(0, len(scores) - 1))
+        .sort("start")
+    )
+    unions = {
+        category: _union(found["start"].to_numpy(), found["end"].to_numpy())
+        for (category,), found in annotations.group_by("category")
+    }
     with np.load(arm_dir / "detection.npz") as saved:
         detection = Detection(**saved)
-    edges = np.diff(detection.detected.astype(np.int8), prepend=0, append=0)
-    alarms = pl.DataFrame(
-        {"start": np.flatnonzero(edges == 1), "end": np.flatnonzero(edges == -1) - 1},
-    )
-    times = {
-        "time": start_ms + pl.col("start") * STEP_MS,
-        "to": start_ms + pl.col("end") * STEP_MS,
-    }
+    # where runs of detected rows start and stop, in turn
+    edges = np.flatnonzero(np.diff(detection.detected, prepend=False, append=False))
     return Stream(
         name=f"{run_dir.name}/{arm_dir.resolve().relative_to(run_dir)}",
         scores=scores,
         detection=detection,
-        refits=pl.DataFrame(refits, schema={"time": pl.Int64, "learned": pl.String}),
-        annotations=pl.DataFrame(annotations._asdict())
-        .filter(pl.col("end") >= 0, pl.col("start") < len(scores))
-        # to the scored rows; past the file's ends they are infinite
-        .with_columns(pl.col("start", "end").clip(0, len(scores) - 1))
-        .with_columns(**times)
-        .sort("start"),
-        alarms=alarms.with_columns(**times),
+        annotations=annotations,
+        bands=[
+            {"start": start, "end": end, "category": category}
+            for category, union in unions.items()
+            for start, end in zip(*union, strict=True)
+        ],
+        alarms=[
+            {"start": start, "end": stop - 1}
+            for start, stop in edges.reshape(-1, 2).tolist()
+        ],
+        refits=[{"start": r["step"], "end": r["step"], **r} for r in refits],
         path=path,
         channels=channels,
         origin=origin,
@@ -290,11 +288,11 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
     The page keeps those a view needs and fills in the named datasets. Built once, as
     Altair takes seconds for 58 channels.
     """
-    learned = alt.Scale(domain=["kept", "rejected"], range=[[1, 0], [4, 3]])
+    dash = alt.Scale(domain=[True, False], range=[[1, 0], [4, 3]])
     refits = (
         alt.Chart(alt.NamedData("refits"))
-        .mark_rule(color=INK, opacity=0.6)
-        .encode(X, strokeDash=alt.StrokeDash("learned:N", scale=learned, title="Refit"))
+        .mark_rule(opacity=0.6)
+        .encode(X, strokeDash=alt.StrokeDash("kept:N", scale=dash, title="Refit kept"))
     )
     # nearest-point cells: hovering anywhere here drives every panel's crosshair
     targets = (
@@ -306,7 +304,7 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
         .add_params(HOVER, ZOOM)
     )
     scores = alt.layer(
-        _bands("merged"),
+        _bands("bands"),
         refits,
         *_line("score", "symlog"),  # about linear below 1, z-scores go far above
         targets,
@@ -314,10 +312,10 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
     detections = (
         alt.layer(
             alt.Chart(alt.NamedData("alarms"))
-            .mark_rect(color=MUTED, opacity=0.25, stroke=MUTED)
+            .mark_rect(color="gray", opacity=0.25, stroke="gray")
             .encode(X, x2="to"),
             alt.Chart(alt.InlineData([{"threshold": 1}]))
-            .mark_rule(color=INK, strokeDash=[4, 3])
+            .mark_rule(strokeDash=[4, 3])
             .encode(y="threshold:Q"),
             *_line("ratio", "symlog"),
         )
@@ -329,12 +327,12 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
         .add_params(ZOOM)
     )
 
-    intervals = _bands("intervals").encode(
+    annotations = _bands("annotations").encode(
         tooltip=["event:N", "category:N", "channel:N", _time("time"), _time("to")],
     )
     by_channel = (
         # the stroke keeps events far shorter than a pixel visible
-        intervals.mark_rect(strokeWidth=1.5, cursor="pointer")
+        annotations.mark_rect(strokeWidth=1.5, cursor="pointer")
         .encode(y=alt.Y("channel:N", sort=list(channels), title=None))
         .properties(width=WIDTH, height=alt.Step(11), title="Click to show the event")
         .add_params(ZOOM)
@@ -342,7 +340,7 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
     panels = [
         alt.layer(
             # shaded only where this channel is annotated, not wherever any is
-            intervals.transform_filter(alt.datum.channel == channel),
+            annotations.transform_filter(alt.datum.channel == channel),
             *_line(channel, "linear"),
         )
         .properties(width=WIDTH, height=70)
@@ -357,9 +355,7 @@ def _chart(channels: tuple[str, ...]) -> alt.VConcatChart:
             *panels,
             data=alt.NamedData("points"),
         )
-        .resolve_scale(x="shared", color="shared")
-        .configure_axis(gridColor="#ececec", labelColor=MUTED, titleColor=INK)
-        .configure_view(stroke=None)
+        .resolve_scale(x="shared")
         .configure_title(anchor="start")
     )
 
@@ -388,7 +384,7 @@ def _points(
     at, thinned = thin(np.hstack(columns).astype(np.float64), per_bin)
     thinned[np.isinf(thinned)] = np.nan  # a threshold of 0; JSON has no infinity
     points = pl.DataFrame(thinned.round(6), schema=["score", "ratio", *channels])
-    time = pl.Series("time", stream.start_ms + (rows.start + at) * STEP_MS)
+    time = pl.Series("time", stream.ms(rows.start + at))
     return points.fill_nan(None).with_columns(time), per_bin
 
 
@@ -400,16 +396,6 @@ def thin(values: np.ndarray, per_bin: int) -> tuple[np.ndarray, np.ndarray]:
     high = np.fmax.reduceat(values, firsts)
     at = np.stack([firsts, firsts + per_bin / 2], axis=1).ravel()
     return at, np.stack([low, high], axis=1).reshape(-1, values.shape[1])
-
-
-def _merged(intervals: pl.DataFrame) -> pl.DataFrame:
-    after_gap = pl.col("time") > pl.col("to").cum_max().shift(1)
-    return (
-        intervals.sort("time")
-        .with_columns(run=after_gap.fill_null(value=False).cum_sum().over("category"))
-        .group_by("category", "run", maintain_order=True)
-        .agg(pl.min("time"), pl.max("to"))
-    )
 
 
 def _bands(dataset: str) -> alt.Chart:
@@ -432,9 +418,9 @@ def _line(column: str, scale: str) -> tuple[alt.Chart, ...]:
     y = alt.Y(f"{column}:Q", title=title, scale=alt.Scale(type=scale, zero=False))
     hovered = alt.Chart().transform_filter(HOVER).encode(X)
     return (
-        alt.Chart().mark_line(color=LINE, strokeWidth=1.25).encode(X, y),
-        hovered.mark_rule(color=MUTED, strokeWidth=0.75),
-        hovered.mark_text(align="left", dx=5, color=INK, fontWeight="bold").encode(
+        alt.Chart().mark_line(strokeWidth=1.25).encode(X, y),
+        hovered.mark_rule(color="gray"),
+        hovered.mark_text(align="left", dx=5, fontWeight="bold").encode(
             y=alt.value(8),
             text=alt.Text(f"{column}:Q", format=".4~g"),
         ),
