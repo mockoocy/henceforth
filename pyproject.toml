@@ -1,6 +1,10 @@
 [project]
 name = "henceforth"
 version = "0.1.0"
+description = "Streaming anomaly detection with continual learning on ESA-ADB"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "altair>=6.4.0",
@@ -15,11 +19,14 @@ dependencies = [
     "tqdm>=4.70.1",
 ]
 
+[project.urls]
+Repository = "https://github.com/mockoocy/henceforth"
+
 [project.scripts]
 henceforth = "henceforth.__main__:main"
 
 [build-system]
-requires = ["uv_build>=0.12.19,<0.13"]
+requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
