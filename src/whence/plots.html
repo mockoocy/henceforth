@@ -18,6 +18,7 @@
 <body>
 <h1>@NAME@</h1>
 <nav>
+  <select id="order" aria-label="List"></select>
   <button id="previous">← Previous</button>
   <select id="event" aria-label="Event"></select>
   <button id="next">Next →</button>
@@ -27,6 +28,18 @@
 <div id="detail"></div>
 <script>
 const EVENTS = @EVENTS@;
+const ALARMS = @ALARMS@;
+// 0 at chance, 1 at best: events differ in how much of their view they fill
+const skill = ({ auc_pr, chance }) => (auc_pr - chance) / (1 - chance);
+const worst = EVENTS.filter(({ category }) => category !== "Communication Gap")
+  .sort((a, b) => skill(a) - skill(b));
+const LISTS = {
+  "Worst AUC-PR first": worst,
+  "Worst F0.5 first": worst.toSorted((a, b) => a.f05 - b.f05),
+  "By date": EVENTS,
+  "False alarms": ALARMS,
+};
+const order = document.getElementById("order");
 const select = document.getElementById("event");
 const detail = document.getElementById("detail");
 
@@ -50,26 +63,39 @@ async function toSpec(text, view) {
   const columns = Object.entries(points);
   datasets.points = points.time.map(
     (_, row) => Object.fromEntries(columns.map(([name, values]) => [name, values[row]])));
-  spec.datasets = datasets;
+  Object.assign(spec.datasets, datasets);
   return spec;
 }
 
 const embed = (element, spec) =>
   vegaEmbed(element, spec, { renderer: "svg", mode: "vega-lite" });
-let shown = null;    // the embedded event chart
+let entries = [];    // the list picked
+let picked = null;
+let shown = null;    // its embedded chart
 
 async function show(index, scroll) {
+  const entry = picked = entries[index];
   select.selectedIndex = index;
-  document.getElementById("previous").disabled = index === 0;
-  document.getElementById("next").disabled = index === EVENTS.length - 1;
-  const spec = await toSpec(EVENTS[index].label, EVENTS[index].view);
-  if (select.selectedIndex !== index) return;  // another was picked meanwhile
+  document.getElementById("previous").disabled = index <= 0;
+  document.getElementById("next").disabled = index >= entries.length - 1;
+  const spec = entry && await toSpec(entry.label, entry.view);
+  if (picked !== entry) return;  // another was picked meanwhile
   shown?.finalize();
-  shown = await embed(detail, spec);
+  shown = null;
+  detail.replaceChildren();
+  if (entry) shown = await embed(detail, spec);
   if (scroll) detail.scrollIntoView();
 }
 
-EVENTS.forEach(({ label }) => select.add(new Option(label)));
+function list(name) {
+  order.value = name;
+  entries = LISTS[name];
+  select.replaceChildren(...entries.map(({ label }) => new Option(label)));
+}
+
+Object.entries(LISTS).forEach(([name, { length }]) =>
+  order.add(new Option(`${name} (${length})`, name)));
+order.onchange = () => { list(order.value); show(0, false); };
 select.onchange = () => show(select.selectedIndex, true);
 document.getElementById("previous").onclick = () => show(select.selectedIndex - 1, true);
 document.getElementById("next").onclick = () => show(select.selectedIndex + 1, true);
@@ -78,9 +104,12 @@ toSpec("Whole stream", "@OVERVIEW@")
   .then(spec => embed("#overview", spec))
   .then(({ view }) => view.addEventListener("click", (_, item) => {
     const index = EVENTS.findIndex(({ event }) => event === item?.datum?.event);
-    if (index >= 0) show(index, true);
+    if (index < 0) return;
+    list("By date");
+    show(index, true);
   }));
-if (EVENTS.length) show(0, false);
+list("Worst AUC-PR first");
+show(0, false);
 </script>
 </body>
 </html>

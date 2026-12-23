@@ -29,7 +29,6 @@ if TYPE_CHECKING:
     from whence.esa_adb import Sample, Scaler
     from whence.model import Model, OnlineModel
     from whence.stream import Stream
-    from whence.thresholding import Thresholder
 
 ANOMALY = 1.0
 RARE_EVENT = 2.0
@@ -356,16 +355,13 @@ def report(
     periods: dict[str, slice],
     *,
     annotations: Annotations,  # in scored rows
-    thresholder: Thresholder,
+    detected: np.ndarray,  # per scored row, for the event-wise metrics
     vus_buffer: int,
 ) -> dict[str, dict[str, float]]:
     """Metrics of each period (a slice of the scored rows) by its name; periods
-    without rows are left out. The event-wise ones count the rows `thresholder`
-    detects, over the whole stream at once; VUS averages over the buffer lengths
-    0..vus_buffer.
+    without rows are left out. VUS averages over the buffer lengths 0..vus_buffer.
     """
     n = len(result.labels)
-    detected = thresholder.detect(result.errors)
     return {
         name: _metrics(result, detected, annotations, rows, vus_buffer)
         for name, rows in periods.items()

@@ -9,6 +9,7 @@ runs/<timestamp>-seed<seed>/
   full/<arm>/   the baselines and the selected arm, streamed to the end
   dev/labels.npy, full/labels.npy  per scored row: any target channel anomalous
   <dev|full>/<arm>/scores.npy  per scored row, as `report` scores it (Result.scores)
+  <dev|full>/<arm>/detection.npz  per scored row, thresholding.Detection's fields
   <dev|full>/<arm>/refits.json, metrics.json (by period: dev, and test in full/)
   full/<arm>/snapshots/, matrix.json  the model after each concept it learned
                 (one file per distinct state), and the results matrix over them
@@ -242,12 +243,14 @@ def _run_arm(  # noqa: PLR0913 - what a spawned process needs
     )
     # scores reach disk before the metrics, which can still fail
     _save_result(arm_dir, result)
+    detection = config.evaluation.threshold.build().detect(result.errors)
+    np.savez(arm_dir / "detection.npz", **detection._asdict())
     periods = _periods(config, end)
     metrics = report(
         result,
         periods,
         annotations=annotations,
-        thresholder=config.evaluation.threshold.build(),
+        detected=detection.detected,
         vus_buffer=config.evaluation.vus_buffer,
     )
     _write_json(arm_dir / "metrics.json", metrics)
@@ -329,7 +332,7 @@ def _snapshot_cells(  # noqa: PLR0913 - keyword-only
     """
     desc = f"{desc} after task {snapshot.stem}"
     scored = run_arm(config, FROZEN, snapshot, scaler, seed=seed, desc=desc)
-    detected = config.evaluation.threshold.build().detect(scored.errors)
+    detected = config.evaluation.threshold.build().detect(scored.errors).detected
     scores = scored.scores()
     return [
         task_metrics(

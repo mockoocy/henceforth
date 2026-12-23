@@ -1,18 +1,22 @@
 """Thresholders: per-channel errors to one detection flag per row."""
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import lfilter
 
 
+class Detection(NamedTuple):
+    detected: np.ndarray  # (rows,) bool, True where any channel is anomalous
+    ratio: np.ndarray  # (rows,) float32, the largest error / threshold over channels
+    channel: np.ndarray  # (rows,) uint8, the channel it is of
+
+
 class Thresholder(Protocol):
-    def detect(self, errors: np.ndarray) -> np.ndarray:
-        """(rows, channels) errors -> (rows,) bool, True where any channel is
-        anomalous.
-        """
+    def detect(self, errors: np.ndarray) -> Detection:
+        """errors: (rows, channels)"""
         ...
 
 
@@ -35,15 +39,23 @@ class Rolling:
     span: int = 39  # of the EWMA; theirs is int(70 * 30 * 0.019)
     warmup: int = 250  # their model's window_size: see _smooth and _thresholds
 
-    def detect(self, errors: np.ndarray) -> np.ndarray:
-        flags = np.zeros(len(errors), np.bool_)
+    def detect(self, errors: np.ndarray) -> Detection:
+        largest = np.zeros(len(errors))
+        channel = np.zeros(len(errors), np.uint8)
         # a channel at a time: in float64, as theirs, all at once would take twice
         # the memory of the errors
-        for channel in errors.T:
-            smoothed = self._smooth(channel)
-            flags |= smoothed > self._thresholds(smoothed)
-        # widening commutes with "any channel", so it runs once
-        return maximum_filter1d(flags, self.buffer + 1, mode="constant")
+        for i, channel_errors in enumerate(errors.T):
+            smoothed = self._smooth(channel_errors)
+            thresholds = self._thresholds(smoothed)
+            ratio = np.where(smoothed > 0, np.inf, 0.0)  # where the threshold is 0
+            np.divide(smoothed, thresholds, out=ratio, where=thresholds > 0)
+            higher = ratio > largest
+            largest[higher] = ratio[higher]
+            channel[higher] = i
+        # ratio > 1 exactly where smoothed > threshold: float64 division never rounds
+        # a larger numerator down to 1. Widening commutes with "any channel"
+        detected = maximum_filter1d(largest > 1, self.buffer + 1, mode="constant")
+        return Detection(detected, largest.astype(np.float32), channel)
 
     def _smooth(self, errors: np.ndarray) -> np.ndarray:
         """pandas' ewm(span).mean() (adjust=True): the mean of the rows so far, row

@@ -91,7 +91,7 @@ def main() -> None:
 def _plot(args: argparse.Namespace) -> None:
     arms = find_arms(args.paths)
     if not arms:
-        sys.exit("no full arm with a scores.npy found")
+        sys.exit("no full arm with a detection.npz found (older runs have none)")
     failed = []
     for arm in arms:
         try:
