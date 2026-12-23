@@ -4,13 +4,13 @@ import sys
 import traceback
 from pathlib import Path
 
-from whence.config import load_config
-from whence.plots import find_arms, plot_arm
-from whence.runs import LOG_FORMAT, new_experiment, run_experiment, summarise
+from henceforth.config import load_config
+from henceforth.plots import find_arms, plot_arm
+from henceforth.runs import LOG_FORMAT, new_experiment, run_experiment, summarise
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="whence")
+    parser = argparse.ArgumentParser(prog="henceforth")
     commands = parser.add_subparsers(dest="command", required=True)
 
     new = commands.add_parser("new", help="create an experiment from a template config")

@@ -7,7 +7,7 @@ import ot
 import torch
 
 if TYPE_CHECKING:
-    from whence.events import Window
+    from henceforth.events import Window
 
 
 class Admission(Protocol):

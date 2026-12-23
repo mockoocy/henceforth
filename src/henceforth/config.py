@@ -1,4 +1,4 @@
-"""The experiment's config.toml: what one `whence run` executes."""
+"""The experiment's config.toml: what one `henceforth run` executes."""
 
 import copy
 import itertools
@@ -23,20 +23,20 @@ from pydantic import (
 )
 from sklearn.preprocessing import FunctionTransformer, RobustScaler
 
-from whence.admission import Admission, Adwin, Every, Oracle, Wasserstein
-from whence.aggregator import Method
-from whence.cycle import EarlyStopping
-from whence.esa_adb import ColumnSet, Scaler
-from whence.forecaster import LstmForecaster
-from whence.mmpad import DEFAULT_BLOCK, DEFAULT_CHUNK, DEFAULT_SAMPLE, Mmpad
-from whence.strategies import Frozen, Replay, Strategy, ValidationGate
-from whence.thresholding import Rolling, Thresholder
-from whence.zscore import ZScore
+from henceforth.admission import Admission, Adwin, Every, Oracle, Wasserstein
+from henceforth.aggregator import Method
+from henceforth.cycle import EarlyStopping
+from henceforth.esa_adb import ColumnSet, Scaler
+from henceforth.forecaster import LstmForecaster
+from henceforth.mmpad import DEFAULT_BLOCK, DEFAULT_CHUNK, DEFAULT_SAMPLE, Mmpad
+from henceforth.strategies import Frozen, Replay, Strategy, ValidationGate
+from henceforth.thresholding import Rolling, Thresholder
+from henceforth.zscore import ZScore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from whence.model import Model, OnlineModel
+    from henceforth.model import Model, OnlineModel
 
 
 class _Strict(BaseModel):

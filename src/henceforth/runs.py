@@ -1,4 +1,4 @@
-"""One `whence run`: a new, never overwritten directory under <experiment>/runs/.
+"""One `henceforth run`: a new, never overwritten directory under <experiment>/runs/.
 
 runs/<timestamp>-seed<seed>/
   config.toml   as written       config.json   as resolved (absolute paths)
@@ -37,9 +37,9 @@ from typing import TYPE_CHECKING, TextIO
 
 import numpy as np
 
-from whence.config import TEMPLATE, ArmConfig, Config, FrozenConfig, load_config
-from whence.esa_adb import read_annotations, row_at
-from whence.experiment import (
+from henceforth.config import TEMPLATE, ArmConfig, Config, FrozenConfig, load_config
+from henceforth.esa_adb import read_annotations, row_at
+from henceforth.experiment import (
     MATRIX,
     Result,
     device_name,
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from concurrent.futures import Future
     from pathlib import Path
 
-    from whence.esa_adb import Annotations, Scaler
+    from henceforth.esa_adb import Annotations, Scaler
 
 PACKAGES = ("numpy", "polars", "pyarrow", "pydantic", "torch")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -505,7 +505,7 @@ def summarise(paths: list[Path], reference: str | None = None) -> str:
 
 def _run_dirs(paths: list[Path]) -> list[Path]:
     """Runs given directly, or every finished run of experiments; their configs
-    must match, as `whence run` draws a new seed but nothing else.
+    must match, as `henceforth run` draws a new seed but nothing else.
     """
     dirs = []
     for path in paths:

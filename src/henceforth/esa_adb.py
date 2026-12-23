@@ -14,7 +14,7 @@ import torch
 from pyarrow.parquet import ParquetFile
 from sklearn.preprocessing import FunctionTransformer
 
-from whence.stream import Stream
+from henceforth.stream import Stream
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Iterator

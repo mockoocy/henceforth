@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 import torch
 import torch.nn.functional as F  # noqa: N812 -- such is the convention for torch.
 
-from whence.lstm import LstmForecasterModule
+from henceforth.lstm import LstmForecasterModule
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -13,8 +13,8 @@ if TYPE_CHECKING:
 
     import torch
 
-    from whence.events import Window
-    from whence.model import Model
+    from henceforth.events import Window
+    from henceforth.model import Model
 
 
 def split(

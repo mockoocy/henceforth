@@ -15,20 +15,20 @@ import torch
 from sklearn.metrics import average_precision_score, roc_auc_score
 from tqdm import tqdm
 
-from whence.aggregator import HorizonAggregator
-from whence.cycle import EarlyStopping, split
-from whence.esa_adb import Annotations, EsaAdbDataset, row_at
-from whence.events import Window
+from henceforth.aggregator import HorizonAggregator
+from henceforth.cycle import EarlyStopping, split
+from henceforth.esa_adb import Annotations, EsaAdbDataset, row_at
+from henceforth.events import Window
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from datetime import datetime
 
-    from whence.admission import Admission
-    from whence.config import ArmConfig, Config
-    from whence.esa_adb import Sample, Scaler
-    from whence.model import Model, OnlineModel
-    from whence.stream import Stream
+    from henceforth.admission import Admission
+    from henceforth.config import ArmConfig, Config
+    from henceforth.esa_adb import Sample, Scaler
+    from henceforth.model import Model, OnlineModel
+    from henceforth.stream import Stream
 
 ANOMALY = 1.0
 RARE_EVENT = 2.0

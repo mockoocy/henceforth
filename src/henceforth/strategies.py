@@ -2,13 +2,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import torch
 
-from whence.cycle import split
-from whence.window_reservoir import WindowReservoir
+from henceforth.cycle import split
+from henceforth.window_reservoir import WindowReservoir
 
 if TYPE_CHECKING:
-    from whence.cycle import EarlyStopping
-    from whence.events import Window
-    from whence.model import Model, OnlineModel
+    from henceforth.cycle import EarlyStopping
+    from henceforth.events import Window
+    from henceforth.model import Model, OnlineModel
 
 
 class Strategy(Protocol):

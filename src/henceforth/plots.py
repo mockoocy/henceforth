@@ -1,4 +1,4 @@
-"""`whence plot`: <arm>/plots.html, one interactive page of an arm's saved outputs: the
+"""`henceforth plot`: <arm>/plots.html, one interactive page of an arm's saved outputs: the
 whole stream, and below it the annotated event or false alarm picked, with its channels.
 """
 
@@ -16,10 +16,10 @@ import numpy as np
 import polars as pl
 from sklearn.metrics import average_precision_score
 
-from whence.config import DataConfig
-from whence.esa_adb import Annotations, read_annotations, row_at
-from whence.experiment import event_wise
-from whence.thresholding import Detection
+from henceforth.config import DataConfig
+from henceforth.esa_adb import Annotations, read_annotations, row_at
+from henceforth.experiment import event_wise
+from henceforth.thresholding import Detection
 
 TEMPLATE = Path(__file__).with_name("plots.html")
 
