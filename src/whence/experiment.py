@@ -457,8 +457,8 @@ def _within(annotations: Annotations, span: range) -> Annotations:
     inside its test set, in rows from the span's start.
     """
     inside = (annotations.start >= span.start) & (annotations.end <= span.stop - 1)
-    start, end, event, category = (field[inside] for field in annotations)
-    return Annotations(start - span.start, end - span.start, event, category)
+    start, end, *rest = (field[inside] for field in annotations)
+    return Annotations(start - span.start, end - span.start, *rest)
 
 
 def task_metrics(  # noqa: PLR0913 - keyword-only

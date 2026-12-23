@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>@NAME@</title>
+<script src="https://cdn.jsdelivr.net/npm/vega@@VEGA@"></script>
+<script src="https://cdn.jsdelivr.net/npm/vega-lite@@VEGALITE@"></script>
+<script src="https://cdn.jsdelivr.net/npm/vega-embed@@VEGAEMBED@"></script>
+<style>
+  body { font: 14px system-ui, sans-serif; color: #191919; background: #fff; margin: 0 16px; }
+  h1 { font-size: 16px; }
+  nav { position: sticky; top: 0; z-index: 1; background: #fff; padding: 8px 0;
+        border-bottom: 1px solid #ececec; }
+  nav select, nav button { font: inherit; padding: 4px 8px; }
+  #detail { min-height: 90vh; scroll-margin-top: 56px; }
+</style>
+</head>
+<body>
+<h1>@NAME@</h1>
+<nav>
+  <button id="previous">← Previous</button>
+  <select id="event" aria-label="Event"></select>
+  <button id="next">Next →</button>
+  <a href="#overview">Overview</a>
+</nav>
+<div id="overview" style="scroll-margin-top: 56px"></div>
+<div id="detail"></div>
+<script>
+const EVENTS = @EVENTS@;
+const select = document.getElementById("event");
+const detail = document.getElementById("detail");
+
+async function unpack(text) {
+  const bytes = Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+
+const chart = unpack("@CHART@");
+
+async function toSpec(text, view) {
+  const { subtitle, panels, points, ...datasets } = await unpack(view);
+  const spec = structuredClone(await chart);
+  spec.title = { text, subtitle };
+  spec.vconcat = panels.map(i => spec.vconcat[i]);
+  const kept = JSON.stringify(spec.vconcat);
+  for (const param of spec.params) {
+    param.views = param.views.filter(view => kept.includes(`"${view}"`));
+  }
+  const columns = Object.entries(points);
+  datasets.points = points.time.map(
+    (_, row) => Object.fromEntries(columns.map(([name, values]) => [name, values[row]])));
+  spec.datasets = datasets;
+  return spec;
+}
+
+const embed = (element, spec) =>
+  vegaEmbed(element, spec, { renderer: "svg", mode: "vega-lite" });
+let shown = null;    // the embedded event chart
+
+async function show(index, scroll) {
+  select.selectedIndex = index;
+  document.getElementById("previous").disabled = index === 0;
+  document.getElementById("next").disabled = index === EVENTS.length - 1;
+  const spec = await toSpec(EVENTS[index].label, EVENTS[index].view);
+  if (select.selectedIndex !== index) return;  // another was picked meanwhile
+  shown?.finalize();
+  shown = await embed(detail, spec);
+  if (scroll) detail.scrollIntoView();
+}
+
+EVENTS.forEach(({ label }) => select.add(new Option(label)));
+select.onchange = () => show(select.selectedIndex, true);
+document.getElementById("previous").onclick = () => show(select.selectedIndex - 1, true);
+document.getElementById("next").onclick = () => show(select.selectedIndex + 1, true);
+
+toSpec("Whole stream", "@OVERVIEW@")
+  .then(spec => embed("#overview", spec))
+  .then(({ view }) => view.addEventListener("click", (_, item) => {
+    const index = EVENTS.findIndex(({ event }) => event === item?.datum?.event);
+    if (index >= 0) show(index, true);
+  }));
+if (EVENTS.length) show(0, false);
+</script>
+</body>
+</html>

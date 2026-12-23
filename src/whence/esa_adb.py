@@ -99,9 +99,10 @@ class ColumnSet:
         channels = sort_by_id(meta["Channel"])
         commands = ()
         if telecommands:
-            # Priority 3: the 11 telecommands the parquet holds; input only
+            priority = 3  # the 11 telecommands the parquet holds; input only
             meta = pl.read_csv(channels_csv.with_name("telecommands.csv"))
-            commands = sort_by_id(meta.filter(pl.col("Priority") == 3)["Telecommand"])
+            held = meta.filter(pl.col("Priority") == priority)
+            commands = sort_by_id(held["Telecommand"])
         return cls(
             channels=channels,
             telecommands=commands,
@@ -133,6 +134,7 @@ class Annotations(NamedTuple):
     end: np.ndarray  # (n,) float
     event: np.ndarray  # (n,) its ID; an event is all of its intervals
     category: np.ndarray  # (n,) from anomaly_types.csv, e.g. "Anomaly"
+    channel: np.ndarray  # (n,)
 
 
 def read_annotations(
@@ -167,6 +169,7 @@ def read_annotations(
         rows("EndTime"),
         labels["ID"].to_numpy(),
         labels["Category"].fill_null("").to_numpy(),
+        labels["Channel"].to_numpy(),
     )
 
 

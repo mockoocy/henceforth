@@ -5,6 +5,7 @@ import traceback
 from pathlib import Path
 
 from whence.config import load_config
+from whence.plots import find_arms, plot_arm
 from whence.runs import LOG_FORMAT, new_experiment, run_experiment, summarise
 
 
@@ -55,9 +56,26 @@ def main() -> None:
         help="arm whose test metrics are subtracted from the others', run by run",
     )
 
+    plot = commands.add_parser(
+        "plot",
+        help="write <arm>/plots.html, an interactive page of an arm's scores, refits, "
+        "annotations and channels",
+    )
+    plot.add_argument(
+        "paths",
+        type=Path,
+        nargs="+",
+        help="arms (<run>/<dev|full>/<arm>), or directories, e.g. experiments, for "
+        "all full arms below them",
+    )
+    plot.add_argument("--data-root", type=Path)
+
     args = parser.parse_args()
     if args.command == "new":
         print(f"wrote {new_experiment(args.experiment)}")
+        return
+    if args.command == "plot":
+        _plot(args)
         return
     if args.command == "summary":
         try:
@@ -67,6 +85,25 @@ def main() -> None:
         return
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    _run(args)
+
+
+def _plot(args: argparse.Namespace) -> None:
+    arms = find_arms(args.paths)
+    if not arms:
+        sys.exit("no full arm with a scores.npy found")
+    failed = []
+    for arm in arms:
+        try:
+            print(f"wrote {plot_arm(arm, args.data_root)}", flush=True)
+        except ValueError as e:  # the others can still be plotted
+            print(f"{arm}: {e}", file=sys.stderr)
+            failed.append(arm)
+    if failed:
+        sys.exit(f"failed: {' '.join(map(str, failed))}")
+
+
+def _run(args: argparse.Namespace) -> None:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
     # every config is checked up front, so a typo in the last one fails now, not
     # after hours of the others
