@@ -1,6 +1,6 @@
 [project]
 name = "henceforth"
-version = "0.1.0"
+version = "0.1.1"
 description = "Streaming anomaly detection with continual learning on ESA-ADB"
 readme = "README.md"
 license = "GPL-2.0-or-later"
