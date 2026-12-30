@@ -439,6 +439,7 @@ class Config(_Strict):
     limit: PositiveInt | None = None
     device: str = "cpu"
     score_batch_size: PositiveInt = 512
+    save_errors: bool = False
     # timesteps until a row's labels are known (default: 1 week at 30 s); a concept
     # is learned only once all of its rows' labels are
     label_delay: NonNegativeInt = 20_160
@@ -547,6 +548,7 @@ def load_config(path: Path, data_root: Path) -> Config:
 TEMPLATE = """\
 # limit = 3000                # timesteps streamed per part, for development runs
 device = "cuda"
+# save_errors = true           # keep each arm's per-channel errors for offline analysis
 label_delay = 20_160           # timesteps until labels are known (1 week at 30 s)
 
 [data]                         # relative paths are relative to --data-root

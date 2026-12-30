@@ -9,6 +9,8 @@ runs/<timestamp>-seed<seed>/
   full/<arm>/   the baselines and the selected arm, streamed to the end
   dev/labels.npy, full/labels.npy  per scored row: any target channel anomalous
   <dev|full>/<arm>/scores.npy  per scored row, as `report` scores it (Result.scores)
+  channels.json  target names in column order (with save_errors)
+  <dev|full>/<arm>/errors.npy  threshold input per row and target (with save_errors)
   <dev|full>/<arm>/detection.npz  per scored row, thresholding.Detection's fields
   <dev|full>/<arm>/refits.json, metrics.json (by period: dev, and test in full/)
   full/<arm>/snapshots/, matrix.json  the model after each concept it learned
@@ -145,6 +147,8 @@ def _run_arms(config: Config, run_dir: Path, jobs: int, seed: int) -> None:
     model, scaler = initial_training(config, seed)  # the scaler is shared by arms
     model.save(initial)
     data = config.data
+    if config.save_errors:
+        _write_json(run_dir / "channels.json", data.columns.channels)
     annotations = read_annotations(  # in scored rows, which start at `until`
         data.labels_csv,
         data.path,
@@ -242,7 +246,7 @@ def _run_arm(  # noqa: PLR0913 - what a spawned process needs
         snapshots=arm_dir / "snapshots" if full else None,
     )
     # scores reach disk before the metrics, which can still fail
-    _save_result(arm_dir, result)
+    _save_result(arm_dir, result, save_errors=config.save_errors)
     detection = config.evaluation.threshold.build().detect(result.errors)
     np.savez(arm_dir / "detection.npz", **detection._asdict())
     periods = _periods(config, end)
@@ -377,8 +381,10 @@ def _periods(config: Config, end: datetime | None) -> dict[str, slice]:
     return {"dev": slice(None, split), "test": slice(split, None)}
 
 
-def _save_result(arm_dir: Path, result: Result) -> None:
+def _save_result(arm_dir: Path, result: Result, *, save_errors: bool) -> None:
     np.save(arm_dir / "scores.npy", result.scores().astype(np.float32))
+    if save_errors:
+        np.save(arm_dir / "errors.npy", result.errors)
     _write_json(
         arm_dir / "refits.json",
         [{"step": step, "kept": kept} for step, kept in result.refits],
@@ -504,8 +510,8 @@ def summarise(paths: list[Path], reference: str | None = None) -> str:
 
 
 def _run_dirs(paths: list[Path]) -> list[Path]:
-    """Runs given directly, or every finished run of experiments; their configs
-    must match, as `henceforth run` draws a new seed but nothing else.
+    """Runs given directly, or every finished run of experiments. Settings
+    affecting the experiment must match across seeds.
     """
     dirs = []
     for path in paths:
@@ -519,6 +525,8 @@ def _run_dirs(paths: list[Path]) -> list[Path]:
             raise ValueError(msg)
         dirs += found
     configs = [tomllib.loads((d / "config.toml").read_text()) for d in dirs]
+    for config in configs:
+        config.pop("save_errors", None)  # only changes what is written to disk
     if differ := [
         str(d) for d, c in zip(dirs, configs, strict=True) if c != configs[0]
     ]:

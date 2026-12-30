@@ -1,0 +1,43 @@
+# Unscaled Telemanom on all 58 targets. The fixed 16-week schedule lets us
+# investigate alarms on channels 64 and 65 without a change detector.
+device = "cuda"
+score_batch_size = 512
+label_delay = 20_160
+save_errors = true             # full/gate-16w/errors.npy, columns in channels.json
+
+[data]
+path = "ESA_Mission1.parquet"
+labels_csv = "ESA-Mission1/labels.csv"
+channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv" }
+
+[model]
+kind = "lstm_forecaster"
+window_size = 250
+horizon = 10
+hidden_size = [80, 80]
+dropout = 0.3
+lr = 1e-3
+aggregation = "first"
+batch_size = 70
+eval_batch_size = 1024
+
+[training]
+until = 2000-02-10T01:31:30
+val_fraction = 0.2
+max_epochs = 1000
+patience = 20
+delta = 1e-5
+
+[evaluation]
+dev_until = 2007-01-01T00:00:00
+baselines = ["gate-16w"]       # score dev and test together in one full run
+
+[arms.gate-16w]
+admission = { kind = "every", timesteps = 322_560 }
+
+[arms.gate-16w.strategy]
+kind = "validation_gate"
+val_fraction = 0.2
+early_stopping = { max_epochs = 100, patience = 5, delta = 1e-5 }
+gate_delta = 1e-5
+capacity = 70_000
