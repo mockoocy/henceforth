@@ -1,0 +1,29 @@
+# MMPAD on all 58 targets. Each window pair uses the 2nd largest channel distance.
+device = "cuda"
+score_batch_size = 1024
+save_errors = false
+
+[data]
+path = "ESA_Mission1.parquet"
+labels_csv = "ESA-Mission1/labels.csv"
+channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telecommands = false }
+
+[model]
+kind = "mmpad"
+window_size = 64               # 32 minutes at 30 s per row
+history = 100_000              # about 35 days
+n_dim = 0.02                   # ceil(0.02 * 58) = 2
+flat_mode = "invalid"
+n_neighbors = 15
+chunk = 1024
+block = 268_435_456
+
+[training]
+until = 2000-02-10T01:31:30
+
+[evaluation]
+dev_until = 2007-01-01T00:00:00
+baselines = ["rolling"]
+
+[arms.rolling]
+strategy = { kind = "frozen" }  # MMPAD updates its history while scoring
