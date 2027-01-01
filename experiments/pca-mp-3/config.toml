@@ -1,0 +1,28 @@
+# Joint matrix profile over 3 principal components of all 58 targets.
+device = "cuda"
+score_batch_size = 1024
+save_errors = false
+
+[data]
+path = "ESA_Mission1.parquet"
+labels_csv = "ESA-Mission1/labels.csv"
+channels = { kind = "targets", channels_csv = "ESA-Mission1/channels.csv", telecommands = false }
+
+[model]
+kind = "pca_mp"
+window_size = 64               # 32 minutes at 30 s per row
+history = 100_000              # about 35 days
+n_components = 3
+whiten = true                 # equal training variance per component
+n_neighbors = 15
+chunk = 1024
+
+[training]
+until = 2000-02-10T01:31:30
+
+[evaluation]
+dev_until = 2007-01-01T00:00:00
+baselines = ["rolling"]
+
+[arms.rolling]
+strategy = { kind = "frozen" }  # fixed projection, rolling neighbour history

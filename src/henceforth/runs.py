@@ -5,6 +5,7 @@ runs/<timestamp>-seed<seed>/
   meta.json     status, seed, code and package versions, data hashes, timings
   log.txt       stdout, ending with the table of results.md
   initial/model.pt
+  pca.json  channel order, scaling, axes and variance for the PCA profile
   dev/<arm>/    every arm but the baselines, streamed to evaluation.dev_until
   full/<arm>/   the baselines and the selected arm, streamed to the end
   dev/labels.npy, full/labels.npy  per scored row: any target channel anomalous
@@ -51,6 +52,7 @@ from henceforth.experiment import (
     task_metrics,
     transfer,
 )
+from henceforth.pca_mp import PcaMp
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -147,6 +149,8 @@ def _run_arms(config: Config, run_dir: Path, jobs: int, seed: int) -> None:
     model, scaler = initial_training(config, seed)  # the scaler is shared by arms
     model.save(initial)
     data = config.data
+    if isinstance(model, PcaMp):
+        _write_json(run_dir / "pca.json", model.diagnostics(data.columns.channels))
     if config.save_errors:
         _write_json(run_dir / "channels.json", data.columns.channels)
     annotations = read_annotations(  # in scored rows, which start at `until`

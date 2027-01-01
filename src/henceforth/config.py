@@ -28,7 +28,9 @@ from henceforth.aggregator import Method
 from henceforth.cycle import EarlyStopping
 from henceforth.esa_adb import ColumnSet, Scaler
 from henceforth.forecaster import LstmForecaster
-from henceforth.mmpad import DEFAULT_BLOCK, DEFAULT_CHUNK, DEFAULT_SAMPLE, Mmpad
+from henceforth.matrix_profile import DEFAULT_CHUNK
+from henceforth.mmpad import DEFAULT_BLOCK, DEFAULT_SAMPLE, Mmpad
+from henceforth.pca_mp import PcaMp
 from henceforth.strategies import Frozen, Replay, Strategy, ValidationGate
 from henceforth.thresholding import Rolling, Thresholder
 from henceforth.zscore import ZScore
@@ -174,25 +176,13 @@ class ZScoreConfig(_Strict):
         return ZScore(n_targets=len(cols.channels), alpha=self.alpha)
 
 
-class MmpadConfig(_Strict):
-    """The defaults are those of MMPAD's multivariate submission to TSB-AD (hp=0)."""
-
-    kind: Literal["mmpad"]
+class _ProfileConfig(_Strict):
     window_size: int = Field(ge=2)  # below 2 there is no exclusion zone
     history: PositiveInt  # rows back from a window within which its neighbours start
-    # windows are as far apart as their ceil(n_dim * channels)-th most distant channel
-    n_dim: float = Field(0.7, gt=0, le=1)
-    # A channel constant in either window of a pair: "eps" correlates it 0, a distance
-    # of 1; "invalid" leaves it out of that pair's ranking.
-    flat_mode: Literal["eps", "invalid"] = "eps"
     n_neighbors: PositiveInt = 15
     # Speed and memory only: the scores stay the same, up to rounding.
     # windows scored at once; no more than score_batch_size come at once
     chunk: PositiveInt = DEFAULT_CHUNK
-    # channel x window x neighbour correlations in memory at once (4 bytes each)
-    block: PositiveInt = DEFAULT_BLOCK
-    # every how many windows the bound on the k-th neighbour comes from
-    sample: PositiveInt = DEFAULT_SAMPLE
     # a row's score is the mean over the windows covering it, which reach up to
     # window_size - 1 rows past it
     aggregation: ClassVar[Method] = "mean"
@@ -213,6 +203,21 @@ class MmpadConfig(_Strict):
             raise ValueError(msg)
         return self
 
+
+class MmpadConfig(_ProfileConfig):
+    """The defaults are those of MMPAD's multivariate submission to TSB-AD (hp=0)."""
+
+    kind: Literal["mmpad"]
+    # windows are as far apart as their ceil(n_dim * channels)-th most distant channel
+    n_dim: float = Field(0.7, gt=0, le=1)
+    # A channel constant in either window of a pair: "eps" correlates it 0, a distance
+    # of 1; "invalid" leaves it out of that pair's ranking.
+    flat_mode: Literal["eps", "invalid"] = "eps"
+    # channel x window x neighbour correlations in memory at once (4 bytes each)
+    block: PositiveInt = DEFAULT_BLOCK
+    # every how many windows the bound on the k-th neighbour comes from
+    sample: PositiveInt = DEFAULT_SAMPLE
+
     def build(self, cols: ColumnSet, device: str) -> OnlineModel:
         n_targets = len(cols.channels)
         return Mmpad(
@@ -229,8 +234,28 @@ class MmpadConfig(_Strict):
         )
 
 
+class PcaMpConfig(_ProfileConfig):
+    """Joint distance over the leading components of standardized target channels."""
+
+    kind: Literal["pca_mp"]
+    n_components: PositiveInt
+    whiten: bool = True
+
+    def build(self, cols: ColumnSet, device: str) -> OnlineModel:
+        return PcaMp(
+            n_targets=len(cols.channels),
+            window_size=self.window_size,
+            history=self.history,
+            n_components=self.n_components,
+            whiten=self.whiten,
+            n_neighbors=self.n_neighbors,
+            device=device,
+            chunk=self.chunk,
+        )
+
+
 ModelConfig = Annotated[
-    LstmForecasterConfig | ZScoreConfig | MmpadConfig,
+    LstmForecasterConfig | ZScoreConfig | MmpadConfig | PcaMpConfig,
     Field(discriminator="kind"),
 ]
 

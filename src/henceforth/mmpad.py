@@ -7,17 +7,17 @@ from typing import TYPE_CHECKING, Literal
 
 import torch
 
+from henceforth.matrix_profile import DEFAULT_CHUNK, LeftProfile
+
 if TYPE_CHECKING:
     from pathlib import Path
 
 EPS = 1e-6  # the least standard deviation of a window, as theirs
-# of MmpadConfig's chunk, block and sample
-DEFAULT_CHUNK = 512
 DEFAULT_BLOCK = 2**25
 DEFAULT_SAMPLE = 16
 
 
-class Mmpad:
+class Mmpad(LeftProfile):
     """Scores a window by its distance to its `n_neighbors`-th nearest neighbour,
     two windows being as far apart as their `dim`-th most distant channel.
 
@@ -46,19 +46,20 @@ class Mmpad:
         block: int = DEFAULT_BLOCK,
         sample: int = DEFAULT_SAMPLE,
     ) -> None:
-        self._chunk = chunk
+        super().__init__(
+            n_targets=n_targets,
+            window_size=window_size,
+            history=history,
+            n_neighbors=n_neighbors,
+            device=device,
+            chunk=chunk,
+        )
         self._block = block
         self._sample = sample
-        self._n_targets = n_targets
-        self._window_size = window_size
-        self._history = history
         self._dim = dim
         # What a constant window's values become. Zeros correlate 0 with everything;
         # NaN stays NaN, which ranks last and which no bound counts.
         self._flat = 0.0 if flat_mode == "eps" else torch.nan
-        self._n_neighbors = n_neighbors
-        self._exclude = window_size // 2
-        self._device = device
         # (rows, n_targets): the last `history` before the next window's first row
         self._past: torch.Tensor | None = None
         # The normalized windows that start in them, made from them when first needed.
@@ -67,11 +68,6 @@ class Mmpad:
         self._ring: torch.Tensor | None = None
         self._starts: torch.Tensor | None = None
         self._next = 0
-
-    def _rows(self, windows: torch.Tensor) -> torch.Tensor:
-        """The rows that consecutive windows span."""
-        targets = windows[:, :, : self._n_targets]
-        return torch.cat([targets[:, 0], targets[-1, 1:]]).to(self._device)
 
     def fit(self, windows: torch.Tensor) -> None:
         self._past, self._ring = self._rows(windows)[-self._history :], None
@@ -183,28 +179,6 @@ class Mmpad:
                 ranked = self._rank(correlations[:, window, other])
                 similarity[window, first + other] = ranked
         return similarity
-
-    def _kth(
-        self,
-        similarity: torch.Tensor,
-        past: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Per window, its similarity to its n_neighbors-th neighbour, or to the last
-        there is, and whether there were as many.
-        """
-        # each neighbour rules out at most 2 * exclude windows, itself included
-        n = min(2 * self._exclude * self._n_neighbors, len(past))
-        left, index = similarity.topk(n)
-        at = past[index]
-        kth = left[:, :1]
-        for _ in range(self._n_neighbors):
-            nearest, i = left.max(dim=1, keepdim=True)
-            found = nearest.isfinite()
-            kth = torch.where(found, nearest, kth)
-            apart = at - at.gather(1, i)
-            near = (apart >= -self._exclude) & (apart < self._exclude)
-            left.masked_fill_(near, -torch.inf)
-        return kth[:, 0], found[:, 0]
 
     def _rank(self, correlations: torch.Tensor) -> torch.Tensor:
         """The `dim`-th lowest over the channels, per pair: they are ranked before the
