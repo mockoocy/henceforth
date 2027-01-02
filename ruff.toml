@@ -20,7 +20,7 @@ ignore = [
     "D",
     "ARG002", # usage of interfaces make it difficult to adhere to.
     "CPY001",
-
+    "COM812",
 ]
 per-file-ignores = { "tests/**" = ["INP001"] } # pytest needs no package
 

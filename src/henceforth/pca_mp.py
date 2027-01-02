@@ -82,11 +82,22 @@ class PcaMp(LeftProfile):
         """Rows of components are unit axes in standardized channel order."""
         total = self._variance.sum()
         retained = self._variance[: self._n_components]
+        components = self._components.T.tolist()
         return {
             "channels": channels,
             "mean": self._mean.tolist(),
             "scale": self._scale.tolist(),
-            "components": self._components.T.tolist(),
+            "components": components,
+            "component_scores": {
+                component_id: dict(
+                    sorted(
+                        zip(channels, component, strict=False),
+                        key=lambda tup: abs(tup[1]),
+                        reverse=True,
+                    )
+                )
+                for component_id, component in enumerate(components)
+            },
             "explained_variance": retained.tolist(),
             "explained_variance_ratio": (retained / total).tolist(),
             "retained_variance_ratio": (retained.sum() / total).item(),

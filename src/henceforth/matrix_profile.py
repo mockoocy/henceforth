@@ -1,7 +1,4 @@
-"""Shared left-profile search following MMPAD's neighbour exclusion rule.
-
-See https://github.com/mcyeh/mmpad_tsb (Apache-2.0).
-"""
+"""Shared left-profile search following MMPAD's neighbour exclusion rule."""
 
 import torch
 
